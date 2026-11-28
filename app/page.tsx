@@ -22,8 +22,6 @@ import CivitaiLoraHub from "./components/CivitaiLoraHub";
 import SentinelAiGateway from "./components/SentinelAiGateway";
 import SentinelAgentModal from "./components/SentinelAgentModal";
 import AiGeneratorHub from "./components/AiGeneratorHub";
-import LiveAiModelSelector from "./components/LiveAiModelSelector";
-import PromptActionButtons from "./components/PromptActionButtons";
 import AgenticHealthGuardianModal from "./components/AgenticHealthGuardianModal";
 import NsfwBlockedModal from "./components/NsfwBlockedModal";
 import Header from "./components/Header";

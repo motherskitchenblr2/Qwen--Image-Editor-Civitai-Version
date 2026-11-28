@@ -9,8 +9,6 @@
     "test": "./node_modules/.bin/vitest run",
     "test:watch": "./node_modules/.bin/vitest",
     "typecheck": "tsc --noEmit",
-    "start-gpu": "start-gpu",
-    "stop-gpu": "stop-gpu",
     "gpu:start": "start-gpu",
     "gpu:stop": "stop-gpu",
     "gpu:status": "python3 backend/kaggle_guard.py status"
@@ -34,7 +32,6 @@
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
     "@vitejs/plugin-react": "^6.1.1",
-    "autoprefixer": "^10.4.20",
     "happy-dom": "^20.14.5",
     "postcss": "^8.5.2",
     "tailwindcss": "^4.3.3",

@@ -227,10 +227,10 @@ export default function AiGeneratorHub({ onSendToStudio }: AiGeneratorHubProps) 
     }
     setIsEnhancingPrompt(true);
     try {
-      const res = await fetch("/api/sentinel/chat", {
+      const res = await fetch("/api/sentinel/enhance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, action: "refine_prompt", nsfw_enabled: nsfwMode }),
+        body: JSON.stringify({ prompt, mode: "enhance", nsfw_enabled: nsfwMode }),
       });
       if (res.status === 403) {
         triggerNsfwBlockedModal();
@@ -238,10 +238,8 @@ export default function AiGeneratorHub({ onSendToStudio }: AiGeneratorHubProps) 
       }
       if (res.ok) {
         const data = await res.json();
-        if (data.reply) {
-          // Extract prompt from code block if present
-          const match = data.reply.match(/```(?:prompt)?\s*([\s\S]*?)\s*```/i);
-          setPrompt(match ? match[1].trim() : data.reply.trim());
+        if (data.enhancedPrompt) {
+          setPrompt(data.enhancedPrompt.trim());
         }
       }
     } catch (e) {
