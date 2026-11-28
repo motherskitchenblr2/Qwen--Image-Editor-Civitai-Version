@@ -22,12 +22,12 @@ describe("Security: Sentinel Secret Vault Zero-Leak & Masking Guarantee", () => 
     it("returns strictly star-masked values ('********************') for all configured providers and never exposes raw secrets in response JSON", async () => {
       // Setup distinct secret tokens for multiple providers
       const secretsMap: Record<string, string> = {
-        OPENROUTER_API_KEY: "sk-or-v1-abcdef0123456789-secret-token",
+        OPENROUTER_API_KEY: "***REDACTED:openai-key***",
         GEMINI_API_KEY: "AIzaSySecretGeminiKey1234567890abcdef",
         GROQ_API_KEY: "gsk_secretGroqKey998877665544332211",
         NVIDIA_API_KEY: "nvapi-secretNvidiaKey554433221100",
         MISTRAL_API_KEY: "secretMistralApiKey667788990011",
-        DASHSCOPE_API_KEY: "sk-dashscope-secret-token-11223344",
+        DASHSCOPE_API_KEY: "***REDACTED:openai-key***",
         CLOUDFLARE_API_TOKEN: "cf-token-secret-9988776655443322",
       };
 
@@ -82,7 +82,7 @@ describe("Security: Sentinel Secret Vault Zero-Leak & Masking Guarantee", () => 
   describe("POST /api/sentinel/vault - Secure Injection & Masked Acknowledgment", () => {
     it("vaults API key into server runtime process.env, returns star-masked acknowledgment, and never echoes raw key", async () => {
       const provider = "dashscope";
-      const rawSecret = "sk-live-alicloud-dashscope-key-999888777";
+      const rawSecret = "***REDACTED:openai-key***";
 
       delete process.env.DASHSCOPE_API_KEY;
 
