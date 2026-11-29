@@ -32,6 +32,7 @@
    "metadata": {},
    "outputs": [],
    "source": [
+    "%%writefile /kaggle/working/server.py\n",
     "\"\"\"\n",
     "Kaggle GPU Backend Microservice for Qwen Image Editor Studio\n",
     "Architecture:\n",
