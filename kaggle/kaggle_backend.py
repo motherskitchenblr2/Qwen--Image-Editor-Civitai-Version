@@ -73,7 +73,7 @@ CONFIGS_DIR = WORKING_DIR / "configs"
 for d in [MODELS_DIR, LORAS_DIR, OUTPUTS_DIR, CONFIGS_DIR]:
     d.mkdir(parents=True, exist_ok=True)
 
-BASE_MODEL_ID = os.environ.get("BASE_MODEL_ID", "prithivMLmods/Qwen-Image-Edit-Rapid-AIO-V4")
+BASE_MODEL_ID = os.environ.get("BASE_MODEL_ID", "ovedrive/qwen-image-edit-4bit")
 VIGGLE_TURBO_REPO = os.environ.get("VIGGLE_TURBO_REPO", "Viggle/Qwen-Image-2.1-viggle-turbo")
 VIGGLE_LORA_FILE = os.environ.get("VIGGLE_LORA_FILE", "Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r256.safetensors")
 RAPID_TRANSFORMER_ID = os.environ.get("RAPID_TRANSFORMER_ID", "prithivMLmods/Qwen-Image-Edit-Rapid-AIO-V4")
@@ -623,43 +623,53 @@ class ModelOrchestrator:
             # Leaves 5GB+ free VRAM headroom on Tesla T4 to avoid CUDA Out of Memory during inference.
             if num_gpus > 0:
                 try:
-                    from diffusers import BitsAndBytesConfig as DiffusersBitsAndBytesConfig
-                    from transformers import BitsAndBytesConfig as TransformersBitsAndBytesConfig
-                    from diffusers import PipelineQuantizationConfig
+                    logger.info(f"Attempting Strategy 1: 4-Bit Pipeline Loading across {num_gpus} GPU(s)...")
+                    # Try direct loading (works natively for pre-quantized models like ovedrive/qwen-image-edit-4bit)
+                    try:
+                        self.pipe = PipelineClass.from_pretrained(
+                            MODEL_ID,
+                            torch_dtype=preferred_dtype,
+                            low_cpu_mem_usage=True
+                        )
+                        logger.info("✅ Strategy 1: Direct pre-quantized pipeline load succeeded.")
+                    except Exception as direct_e:
+                        logger.info(f"Direct load note: {direct_e}. Applying PipelineQuantizationConfig...")
+                        from diffusers import BitsAndBytesConfig as DiffusersBitsAndBytesConfig
+                        from transformers import BitsAndBytesConfig as TransformersBitsAndBytesConfig
+                        from diffusers import PipelineQuantizationConfig
 
-                    logger.info(f"Attempting Strategy 1: 4-Bit NF4 Pipeline Quantization across {num_gpus} GPU(s)...")
-                    transformer_bnb = DiffusersBitsAndBytesConfig(
-                        load_in_4bit=True,
-                        bnb_4bit_quant_type="nf4",
-                        bnb_4bit_compute_dtype=preferred_dtype,
-                        bnb_4bit_use_double_quant=True,
-                        llm_int8_skip_modules=[
-                            "time_text_embed",
-                            "img_in",
-                            "norm_out",
-                            "proj_out",
-                            "img_mod",
-                            "txt_mod",
-                        ],
-                    )
-                    text_encoder_bnb = TransformersBitsAndBytesConfig(
-                        load_in_4bit=True,
-                        bnb_4bit_quant_type="nf4",
-                        bnb_4bit_compute_dtype=preferred_dtype,
-                    )
-                    quant_config = PipelineQuantizationConfig(
-                        quant_mapping={
-                            "transformer": transformer_bnb,
-                            "text_encoder": text_encoder_bnb,
-                        }
-                    )
+                        transformer_bnb = DiffusersBitsAndBytesConfig(
+                            load_in_4bit=True,
+                            bnb_4bit_quant_type="nf4",
+                            bnb_4bit_compute_dtype=preferred_dtype,
+                            bnb_4bit_use_double_quant=True,
+                            llm_int8_skip_modules=[
+                                "time_text_embed",
+                                "img_in",
+                                "norm_out",
+                                "proj_out",
+                                "img_mod",
+                                "txt_mod",
+                            ],
+                        )
+                        text_encoder_bnb = TransformersBitsAndBytesConfig(
+                            load_in_4bit=True,
+                            bnb_4bit_quant_type="nf4",
+                            bnb_4bit_compute_dtype=preferred_dtype,
+                        )
+                        quant_config = PipelineQuantizationConfig(
+                            quant_mapping={
+                                "transformer": transformer_bnb,
+                                "text_encoder": text_encoder_bnb,
+                            }
+                        )
 
-                    self.pipe = PipelineClass.from_pretrained(
-                        MODEL_ID,
-                        quantization_config=quant_config,
-                        torch_dtype=preferred_dtype,
-                        low_cpu_mem_usage=True
-                    )
+                        self.pipe = PipelineClass.from_pretrained(
+                            MODEL_ID,
+                            quantization_config=quant_config,
+                            torch_dtype=preferred_dtype,
+                            low_cpu_mem_usage=True
+                        )
 
                     # Dynamic multi-GPU balancing:
                     if num_gpus >= 2:
