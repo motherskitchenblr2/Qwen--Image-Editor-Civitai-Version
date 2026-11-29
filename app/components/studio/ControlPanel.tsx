@@ -642,7 +642,7 @@ export default function ControlPanel({
                             {isFusingLora
                               ? "Fusing VRAM..."
                               : !isModelReady && isConnected
-                              ? "Warming Up..."
+                              ? (/error|failed/i.test(modelStatusMessage) ? "GPU Error" : /download/i.test(modelStatusMessage) ? "Downloading..." : "Warming Up...")
                               : "Fuse Stack into GPU"}
                           </span>
                         </button>

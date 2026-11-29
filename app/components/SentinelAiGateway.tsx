@@ -332,8 +332,8 @@ export default function SentinelAiGateway({
   }, []);
 
   // 2. Encrypt & Save key directly into Vercel Project Environment
-  const handleEncryptAndSave = async (providerId: string) => {
-    const rawVal = (typedKeys[providerId] || "").trim();
+  const handleEncryptAndSave = async (providerId: string, overrideVal?: string) => {
+    const rawVal = (overrideVal ?? typedKeys[providerId] ?? "").trim();
     if (!rawVal || rawVal.includes("*")) {
       showToast("Please enter or paste an API key first.", "error");
       return;
@@ -923,21 +923,47 @@ export default function SentinelAiGateway({
                     ) : null}
                   </div>
 
-                  <div className="relative flex items-center gap-2">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const currentVal = (typedKeys[provider.id] || "").trim();
+                      if (currentVal && !currentVal.includes("*")) {
+                        handleEncryptAndSave(provider.id, currentVal);
+                      }
+                    }}
+                    className="relative flex items-center gap-2"
+                  >
                     <div className="relative flex-1 flex items-center">
                       <input
                         type={isEditing ? "password" : "text"}
                         placeholder={provider.placeholder}
                         value={displayVal}
                         readOnly={isVaulted && !isEditing}
+                        enterKeyHint="done"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        autoComplete="off"
                         onChange={(e) => {
                           const newVal = e.target.value;
                           setTypedKeys((prev) => ({ ...prev, [provider.id]: newVal }));
                           setVerifyStatus((prev) => ({ ...prev, [provider.id]: { status: "idle" } }));
                         }}
+                        onPaste={(e) => {
+                          if (isVaulted && !isEditing) return;
+                          const pasted = e.clipboardData?.getData("text")?.trim();
+                          if (pasted && pasted.length > 5 && !pasted.includes("*")) {
+                            setTypedKeys((prev) => ({ ...prev, [provider.id]: pasted }));
+                            handleEncryptAndSave(provider.id, pasted);
+                          }
+                        }}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" && hasDraft) {
-                            handleEncryptAndSave(provider.id);
+                          if ((e.key === "Enter" || e.keyCode === 13 || e.which === 13) && !e.shiftKey) {
+                            e.preventDefault();
+                            const currentVal = (typedKeys[provider.id] || "").trim();
+                            if (currentVal && !currentVal.includes("*")) {
+                              handleEncryptAndSave(provider.id, currentVal);
+                            }
                           }
                         }}
                         className={`w-full rounded-xl px-3 py-2 text-xs font-mono focus:outline-none transition ${
@@ -998,7 +1024,7 @@ export default function SentinelAiGateway({
                         </button>
                       )}
                     </div>
-                  </div>
+                  </form>
                 </div>
 
                 {/* Live Verification Status Pill */}

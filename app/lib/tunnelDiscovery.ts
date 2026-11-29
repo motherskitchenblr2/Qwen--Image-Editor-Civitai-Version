@@ -16,10 +16,64 @@ export function setMemoryCachedTunnel(url: string | null) {
 }
 
 /**
+ * Validates whether a given URL is a legitimate, safe backend tunnel endpoint.
+ * Prevents SSRF attacks against internal network subnets and cloud metadata services.
+ */
+export function isValidTunnelUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const isHttps = parsed.protocol === "https:";
+    const isLocalHttp = parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+
+    if (!isHttps && !isLocalHttp) return false;
+
+    const hostname = parsed.hostname.toLowerCase();
+
+    // Block cloud metadata services and private subnet addresses
+    if (
+      hostname === "169.254.169.254" ||
+      hostname.startsWith("169.254.") ||
+      hostname.startsWith("10.") ||
+      hostname.startsWith("192.168.") ||
+      (hostname.startsWith("172.") && /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(hostname))
+    ) {
+      return false;
+    }
+
+    // Standard allowed tunnel providers and localhost
+    if (
+      hostname.endsWith(".trycloudflare.com") ||
+      hostname.endsWith(".ngrok.io") ||
+      hostname.endsWith(".ngrok-free.app") ||
+      hostname.endsWith(".loca.lt") ||
+      hostname === "localhost" ||
+      hostname === "127.0.0.1"
+    ) {
+      return true;
+    }
+
+    // Configured backend host override
+    const allowedCustomHost = process.env.ALLOWED_BACKEND_HOST;
+    if (allowedCustomHost && hostname === allowedCustomHost.toLowerCase()) {
+      return true;
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Persist tunnel URL to Vercel Edge Config across all serverless instances
  */
 export async function saveTunnelToEdgeConfig(url: string | null): Promise<boolean> {
   const cleanUrl = url ? url.trim().replace(/\/+$/, "") : "";
+  if (cleanUrl && !isValidTunnelUrl(cleanUrl)) {
+    console.warn("Rejected untrusted tunnel URL from saving to Edge Config:", cleanUrl);
+    return false;
+  }
   setMemoryCachedTunnel(cleanUrl || null);
 
   if (!VERCEL_TOKEN || !EDGE_CONFIG_ID) return false;
@@ -53,10 +107,10 @@ export async function saveTunnelToEdgeConfig(url: string | null): Promise<boolea
  * 3. Google Drive direct vault file
  */
 export async function getActiveTunnelUrl(candidateUrl?: string): Promise<string | null> {
-  // 0. Prioritize candidate URL if supplied and verified live
+  // 0. Prioritize candidate URL if supplied, validated and verified live
   if (candidateUrl && typeof candidateUrl === "string") {
     const cleanCand = candidateUrl.trim().replace(/\/+$/, "");
-    if (cleanCand.startsWith("http://") || cleanCand.startsWith("https://")) {
+    if (isValidTunnelUrl(cleanCand)) {
       try {
         const ping = await fetch(`${cleanCand}/api/health`, {
           signal: AbortSignal.timeout(3000),

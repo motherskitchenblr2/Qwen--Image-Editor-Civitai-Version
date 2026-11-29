@@ -12,6 +12,7 @@ import os
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["CUDA_MODULE_LOADING"] = "LAZY"
+os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
 
 import sys
 import types
@@ -464,24 +465,55 @@ def gdrive_fetch_on_demand(filename: str, subfolder: str, local_dest: pathlib.Pa
 
 def download_file_authenticated(url: str, dest: pathlib.Path, max_retries: int = 5):
     """Download model or LoRA with automatic resume across connection drops."""
-    auth_url = url
-    if ("civitai.com" in url or "civitai.red" in url) and "token=" not in url:
-        sep = "&" if "?" in url else "?"
-        auth_url = f"{url}{sep}token={CIVITAI_API_KEY}"
+    clean_url = str(url).strip()
+    if not (clean_url.startswith("http://") or clean_url.startswith("https://")):
+        raise ValueError(f"Invalid URL scheme for download: {clean_url[:30]}")
+
+    auth_url = clean_url
+    if ("civitai.com" in clean_url or "civitai.red" in clean_url) and "token=" not in clean_url:
+        sep = "&" if "?" in clean_url else "?"
+        auth_url = f"{clean_url}{sep}token={CIVITAI_API_KEY}"
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
 
     if shutil.which("aria2c"):
-        cmd = f'aria2c -c -x 8 -s 8 -k 1M --file-allocation=none --dir="{dest.parent}" --out="{dest.name}" "{auth_url}"'
-        res = os.system(cmd)
-        if res == 0 and dest.exists() and dest.stat().st_size > 50000:
-            logger.info(f"✅ Successfully downloaded {dest.name} ({round(dest.stat().st_size / (1024 * 1024), 2)} MB)")
-            return
+        args = [
+            "aria2c",
+            "-c",
+            "-x", "8",
+            "-s", "8",
+            "-k", "1M",
+            "--file-allocation=none",
+            f"--dir={dest.parent}",
+            f"--out={dest.name}",
+            auth_url,
+        ]
+        try:
+            res = subprocess.run(args, shell=False, check=False)
+            if res.returncode == 0 and dest.exists() and dest.stat().st_size > 50000:
+                logger.info(f"✅ Successfully downloaded {dest.name} ({round(dest.stat().st_size / (1024 * 1024), 2)} MB)")
+                return
+        except Exception as e:
+            logger.warning(f"aria2c execution warning: {e}")
 
     for attempt in range(1, max_retries + 1):
-        cmd = f'curl -fL -C - --retry 3 --progress-bar -o "{dest}" --user-agent "Mozilla/5.0" "{auth_url}"'
-        res = os.system(cmd)
-        if res == 0 and dest.exists() and dest.stat().st_size > 50000:
-            logger.info(f"✅ Successfully downloaded {dest.name} ({round(dest.stat().st_size / (1024 * 1024), 2)} MB)")
-            return
+        args = [
+            "curl",
+            "-fL",
+            "-C", "-",
+            "--retry", "3",
+            "--progress-bar",
+            "-o", str(dest),
+            "--user-agent", "Mozilla/5.0",
+            auth_url,
+        ]
+        try:
+            res = subprocess.run(args, shell=False, check=False)
+            if res.returncode == 0 and dest.exists() and dest.stat().st_size > 50000:
+                logger.info(f"✅ Successfully downloaded {dest.name} ({round(dest.stat().st_size / (1024 * 1024), 2)} MB)")
+                return
+        except Exception as e:
+            logger.warning(f"curl execution warning: {e}")
         time.sleep(2)
 
     if not dest.exists() or dest.stat().st_size < 50000:
@@ -623,6 +655,7 @@ class ModelOrchestrator:
             # Leaves 5GB+ free VRAM headroom on Tesla T4 to avoid CUDA Out of Memory during inference.
             if num_gpus > 0:
                 try:
+                    self.status_message = f"Downloading & mounting {MODEL_ID} weights into VRAM (~16.9 GB)..."
                     logger.info(f"Attempting Strategy 1: 4-Bit Pipeline Loading across {num_gpus} GPU(s)...")
                     # Try direct loading (works natively for pre-quantized models like ovedrive/qwen-image-edit-4bit)
                     try:
@@ -633,6 +666,7 @@ class ModelOrchestrator:
                         )
                         logger.info("✅ Strategy 1: Direct pre-quantized pipeline load succeeded.")
                     except Exception as direct_e:
+                        self.status_message = f"Applying BitsAndBytes NF4 quant mapping for {MODEL_ID}..."
                         logger.info(f"Direct load note: {direct_e}. Applying PipelineQuantizationConfig...")
                         from diffusers import BitsAndBytesConfig as DiffusersBitsAndBytesConfig
                         from transformers import BitsAndBytesConfig as TransformersBitsAndBytesConfig
@@ -671,6 +705,7 @@ class ModelOrchestrator:
                             low_cpu_mem_usage=True
                         )
 
+                    self.status_message = f"Configuring multi-GPU offload hooks across {num_gpus} GPU(s)..."
                     # Dynamic multi-GPU balancing:
                     if num_gpus >= 2:
                         try:
@@ -703,6 +738,7 @@ class ModelOrchestrator:
             # Strategy 2: Component-Level Transformer Multi-GPU Distribution
             if not loaded and num_gpus >= 2:
                 try:
+                    self.status_message = f"Trying Dual-GPU component sharding across {num_gpus} GPUs..."
                     logger.info(f"Attempting Strategy 2: Dual-GPU Component Sharding across {num_gpus} GPUs...")
                     max_memory = {0: "10.0GiB", 1: "13.5GiB", "cpu": "16GiB"}
                     transformer = None
@@ -803,6 +839,8 @@ class ModelOrchestrator:
                     last_error = e4
 
             if loaded and self.pipe is not None:
+                self.status_message = "Optimizing Diffusers Euler scheduler & visual patch embed..."
+                logger.info(self.status_message)
                 # 1. ⚡ Visual Patch Embed Acceleration (30s Conv3d -> 0.8ms matmul)
                 try:
                     visual_model = None
@@ -1125,7 +1163,7 @@ app = FastAPI(title="Qwen Image Editor Studio API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -1227,8 +1265,11 @@ def health():
 
 
 @app.post("/api/shutdown")
-def shutdown_server():
+def shutdown_server(token: Optional[str] = None):
     """Remotely stop the Kaggle GPU session immediately to preserve quota."""
+    required_token = os.environ.get("SHUTDOWN_SECRET") or os.environ.get("TUNNEL_SYNC_SECRET")
+    if required_token and token != required_token:
+        raise HTTPException(status_code=401, detail="Unauthorized shutdown request")
     logger.warning("🚨 Remote shutdown requested! Exiting process to stop Kaggle GPU session...")
     def kill():
         time.sleep(1)
@@ -1778,10 +1819,17 @@ def tunnel_supervisor(port: int = 8000):
             try:
                 import urllib.request, json
                 reg_payload = json.dumps({"url": tunnel_url.strip()}).encode("utf-8")
+                reg_headers = {
+                    "Content-Type": "application/json",
+                    "User-Agent": "Kaggle-Tunnel-Supervisor",
+                }
+                sync_secret = os.environ.get("TUNNEL_SYNC_SECRET", "")
+                if sync_secret:
+                    reg_headers["X-Tunnel-Secret"] = sync_secret
                 reg_req = urllib.request.Request(
                     "https://qwen-image-editor-studio.vercel.app/api/tunnel",
                     data=reg_payload,
-                    headers={"Content-Type": "application/json", "User-Agent": "Kaggle-Tunnel-Supervisor"}
+                    headers=reg_headers
                 )
                 threading.Thread(target=urllib.request.urlopen, args=(reg_req,)).start()
                 logger.info("📡 Auto-registered Cloudflare ingress with Vercel frontend!")

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveTunnelUrl } from "../../lib/tunnelDiscovery";
+import { getActiveTunnelUrl, isValidTunnelUrl } from "../../lib/tunnelDiscovery";
 import { isNsfwContent } from "@/app/lib/nsfwFilter";
 
 export async function POST(req: NextRequest) {
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
 
     // Determine target GPU microservice URL
     let targetBackend: string | null | undefined = backend_url?.trim().replace(/\/+$/, "");
-    if (!targetBackend) {
+    if (!targetBackend || !isValidTunnelUrl(targetBackend)) {
       targetBackend = await getActiveTunnelUrl();
     }
 

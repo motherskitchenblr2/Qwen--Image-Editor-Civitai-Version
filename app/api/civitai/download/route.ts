@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveTunnelUrl } from "@/app/lib/tunnelDiscovery";
+import { getActiveTunnelUrl, isValidTunnelUrl } from "@/app/lib/tunnelDiscovery";
 import fs from "fs";
 import path from "path";
 
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
 
     // Attempt to dispatch download to Kaggle GPU backend
     let targetBackend: string | null | undefined = backend_url?.trim().replace(/\/+$/, "");
-    if (!targetBackend) {
+    if (!targetBackend || !isValidTunnelUrl(targetBackend)) {
       targetBackend = await getActiveTunnelUrl();
     }
 
@@ -77,7 +77,19 @@ export async function POST(req: NextRequest) {
         loras.unshift(newEntry);
       }
 
-      fs.writeFileSync(dataPath, JSON.stringify(loras, null, 2), "utf-8");
+      try {
+        fs.writeFileSync(dataPath, JSON.stringify(loras, null, 2), "utf-8");
+      } catch (writeErr: any) {
+        if (writeErr.code === "EROFS" || writeErr.code === "EACCES") {
+          // Read-only serverless filesystem on Vercel: fallback to writable /tmp
+          try {
+            const tmpPath = path.join("/tmp", "vault_loras.json");
+            fs.writeFileSync(tmpPath, JSON.stringify(loras, null, 2), "utf-8");
+          } catch {}
+        } else {
+          throw writeErr;
+        }
+      }
     } catch (fsErr: any) {
       console.warn("Could not write to vault_loras.json:", fsErr.message);
     }

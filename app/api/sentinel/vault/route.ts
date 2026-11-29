@@ -52,6 +52,19 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const adminSecret = process.env.ADMIN_API_KEY || process.env.SENTINEL_ADMIN_KEY;
+    if (adminSecret) {
+      const authHeader = req.headers.get("authorization") || req.headers.get("x-admin-key") || "";
+      const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const secFetchSite = req.headers.get("sec-fetch-site");
+      const origin = req.headers.get("origin");
+      const host = req.headers.get("host");
+      const isSameOrigin = secFetchSite === "same-origin" || (origin && host && (origin.includes(host) || origin.includes("vercel.app") || origin.includes("localhost")));
+      if (token !== adminSecret && !isSameOrigin) {
+        return NextResponse.json({ error: "Unauthorized access to Sentinel Vault" }, { status: 401 });
+      }
+    }
+
     const { provider, apiKey, endpoint } = await req.json();
 
     if (!provider || typeof provider !== "string") {
@@ -179,6 +192,19 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const adminSecret = process.env.ADMIN_API_KEY || process.env.SENTINEL_ADMIN_KEY;
+    if (adminSecret) {
+      const authHeader = req.headers.get("authorization") || req.headers.get("x-admin-key") || "";
+      const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const secFetchSite = req.headers.get("sec-fetch-site");
+      const origin = req.headers.get("origin");
+      const host = req.headers.get("host");
+      const isSameOrigin = secFetchSite === "same-origin" || (origin && host && (origin.includes(host) || origin.includes("vercel.app") || origin.includes("localhost")));
+      if (token !== adminSecret && !isSameOrigin) {
+        return NextResponse.json({ error: "Unauthorized access to Sentinel Vault" }, { status: 401 });
+      }
+    }
+
     const { provider } = await req.json();
     if (!provider || !PROVIDER_ENV_MAP[provider]) {
       return NextResponse.json({ error: "Valid provider required" }, { status: 400 });

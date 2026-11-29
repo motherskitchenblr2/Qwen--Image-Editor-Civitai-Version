@@ -1,12 +1,56 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PROVIDER_ENV_MAP } from "@/app/lib/sentinelConfig";
 
+function isAllowedVerificationEndpoint(provider: string, endpointUrl?: string): boolean {
+  if (!endpointUrl || typeof endpointUrl !== "string") return true;
+  try {
+    const parsed = new URL(endpointUrl.trim());
+    const hostname = parsed.hostname.toLowerCase();
+
+    // Disallow loopback tricks and cloud metadata service
+    if (
+      hostname === "169.254.169.254" ||
+      hostname.startsWith("169.254.") ||
+      hostname.startsWith("10.") ||
+      hostname.startsWith("192.168.") ||
+      (hostname.startsWith("172.") && /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(hostname))
+    ) {
+      return false;
+    }
+
+    if (hostname === "localhost" || hostname === "127.0.0.1") {
+      return true;
+    }
+
+    if (provider === "dolphin") {
+      return hostname === "api.dolphinllm.com" || hostname.endsWith(".dolphinllm.com");
+    }
+    if (provider === "ollama") {
+      return hostname === "ollama.com" || hostname.endsWith(".ollama.ai");
+    }
+    if (provider === "agentrouter") {
+      return hostname === "api.agentrouter.org" || hostname.endsWith(".agentrouter.org");
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const { provider, apiKey, endpoint } = await req.json();
 
     if (!provider) {
       return NextResponse.json({ success: false, error: "Provider identifier is required." }, { status: 400 });
+    }
+
+    if (endpoint && !isAllowedVerificationEndpoint(provider, endpoint)) {
+      return NextResponse.json({
+        success: false,
+        error: `Custom endpoint '${endpoint}' is not permitted for provider '${provider}'.`,
+      }, { status: 400 });
     }
 
     const envKey = PROVIDER_ENV_MAP[provider];

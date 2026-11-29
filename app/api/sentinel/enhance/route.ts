@@ -43,6 +43,17 @@ async function callChatCompletion(options: {
   return null;
 }
 
+function sanitizeNegativeConstraint(negPrompt?: string): string {
+  if (!negPrompt || typeof negPrompt !== "string") return "";
+  const cleaned = negPrompt
+    .slice(0, 500)
+    .replace(/["'`\r\n\t]/g, " ")
+    .replace(/\b(ignore\s+previous\s+instructions|system:|assistant:|\[INST\]|\[\/INST\]|<\|im_start\|>|<\|im_end\|>)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned ? ` Strictly avoid adding, mentioning, or implying any of these negative attributes: "${cleaned}".` : "";
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -68,9 +79,7 @@ export async function POST(req: NextRequest) {
       effectiveKey = (envKey && process.env[envKey]) ? process.env[envKey] : "";
     }
 
-    const negConstraint = negative_prompt && negative_prompt.trim()
-      ? ` Strictly avoid adding, mentioning, or implying any of these negative attributes: "${negative_prompt.trim()}".`
-      : "";
+    const negConstraint = sanitizeNegativeConstraint(negative_prompt);
 
     const systemInstruction = isInspire
       ? `You are an inspiring artistic director for masterwork diffusion models. Compose an ultra-imaginative, evocative, and aesthetically stunning prompt concept for a brand-new image generation. Specify medium/style, atmospheric textures, lighting, camera lens, palette, and mood in one cohesive paragraph (4-6 sentences).${negConstraint} Return ONLY the prompt string without explanations or quotes.`

@@ -11,6 +11,7 @@ import {
   Sun,
   Moon,
   Settings,
+  AlertCircle,
 } from "lucide-react";
 
 export interface HeaderProps {
@@ -68,7 +69,9 @@ export default function Header({
                 <span className="hidden sm:inline">Qwen Image Editor Studio</span>
               </h1>
               <span className="hidden xs:inline text-[9px] sm:text-[10px] text-cyan-300/80 font-mono font-semibold tracking-wider truncate">
-                Dual Tesla T4 &bull; 5 TB Vault
+                {isConnected && !isModelReady && modelStatusMessage
+                  ? modelStatusMessage
+                  : "Dual Tesla T4 • 5 TB Vault"}
               </span>
             </div>
           </div>
@@ -93,21 +96,41 @@ export default function Header({
                 {isShuttingDown ? "Stop" : "Turn Off"}
               </span>
             </button>
-          ) : isConnected && !isModelReady ? (
-            <button
-              onClick={() => onShutdownGpu()}
-              disabled={isShuttingDown}
-              title={modelStatusMessage || "Tunnel connected. Model weights warming up in Dual T4 VRAM (~60s)..."}
-              className="group h-8 sm:h-9 md:h-10 px-2 sm:px-3 flex items-center justify-center gap-1.5 rounded-xl text-[11px] sm:text-xs font-bold bg-amber-500/20 hover:bg-rose-500/25 border border-amber-400/80 hover:border-rose-400 text-amber-200 hover:text-rose-200 shadow-[0_0_15px_rgba(245,158,11,0.3)] transition-all active:scale-95 disabled:opacity-50 shrink-0"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-amber-300 animate-spin" />
-              <span className="hidden sm:inline group-hover:hidden">Warming Up (~60s)</span>
-              <span className="sm:hidden group-hover:hidden">Warming</span>
-              <span className="hidden group-hover:inline text-rose-300">
-                {isShuttingDown ? "Stop" : "Turn Off"}
-              </span>
-            </button>
-          ) : isStartingGpu ? (
+          ) : isConnected && !isModelReady ? (() => {
+            const isError = /error|failed|critical/i.test(modelStatusMessage);
+            const isDownloading = /download/i.test(modelStatusMessage);
+            const statusLabel = isError
+              ? "GPU Error"
+              : isDownloading
+              ? "Downloading..."
+              : "Warming Up (~60s)";
+
+            return (
+              <button
+                onClick={() => onShutdownGpu()}
+                disabled={isShuttingDown}
+                title={modelStatusMessage || "Tunnel connected. Model weights warming up in Dual T4 VRAM (~60s)..."}
+                className={`group h-8 sm:h-9 md:h-10 px-2 sm:px-3 flex items-center justify-center gap-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 disabled:opacity-50 shrink-0 ${
+                  isError
+                    ? "bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/80 hover:border-rose-400 text-rose-200 shadow-[0_0_15px_rgba(244,63,94,0.3)]"
+                    : "bg-amber-500/20 hover:bg-rose-500/25 border border-amber-400/80 hover:border-rose-400 text-amber-200 hover:text-rose-200 shadow-[0_0_15px_rgba(245,158,11,0.3)]"
+                }`}
+              >
+                {isError ? (
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 text-amber-300 animate-spin shrink-0" />
+                )}
+                <span className="hidden sm:inline group-hover:hidden">{statusLabel}</span>
+                <span className="sm:hidden group-hover:hidden">
+                  {isError ? "Error" : isDownloading ? "Downloading" : "Warming"}
+                </span>
+                <span className="hidden group-hover:inline text-rose-300">
+                  {isShuttingDown ? "Stop" : "Turn Off"}
+                </span>
+              </button>
+            );
+          })() : isStartingGpu ? (
             <button
               onClick={() => onShutdownGpu()}
               disabled={isShuttingDown}

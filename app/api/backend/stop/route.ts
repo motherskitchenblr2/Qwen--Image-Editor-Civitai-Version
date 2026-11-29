@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveTunnelUrl, saveTunnelToEdgeConfig } from "../../../lib/tunnelDiscovery";
+import { getActiveTunnelUrl, saveTunnelToEdgeConfig, isValidTunnelUrl } from "../../../lib/tunnelDiscovery";
 
 const KAGGLE_API_URL = "https://api.kaggle.com/v1/kernels.KernelsApiService/SaveKernel";
 const KERNEL_SLUG = "developerchief/qwen-image-editor-civitai-version";
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
 
     // 1. Tier 1: Send /api/shutdown to live tunnel if reachable (graceful teardown)
     let shutdownSent = false;
-    const targetsToTry = [candidateUrl, await getActiveTunnelUrl(candidateUrl)].filter(Boolean) as string[];
+    const targetsToTry = [candidateUrl, await getActiveTunnelUrl(candidateUrl)].filter(Boolean).filter(isValidTunnelUrl) as string[];
     const uniqueTargets = Array.from(new Set(targetsToTry));
 
     for (const target of uniqueTargets) {
