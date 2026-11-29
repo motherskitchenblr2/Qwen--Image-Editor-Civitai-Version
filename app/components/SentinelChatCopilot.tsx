@@ -123,13 +123,17 @@ export default function SentinelChatCopilot({
   }, [taskType, isNsfwMode]);
 
   const getFallbackModelForCurrentRoute = (currentModel: string): string => {
-    if (isNsfwMode) return "dolphinllm/uncensored";
+    if (isNsfwMode) {
+      return currentModel === "mistralai/mistral-nemo" || currentModel.includes("mistral")
+        ? "meta-llama/llama-3.3-70b-instruct"
+        : "mistralai/mistral-nemo";
+    }
     if (taskType === "coding") return "nvidia/nemotron-3-super";
     if (taskType === "reasoning") return "meta-llama/llama-3.3-70b-instruct";
     if (currentModel === "gemini-2.0-flash" || currentModel.includes("gemma") || currentModel.includes("gemini")) {
       return "meta-llama/llama-3.3-70b-instruct";
     }
-    return "meta-llama/llama-3.3-70b-instruct";
+    return "gemini-2.0-flash";
   };
 
   const handleProviderErrorOrStall = (reason: string) => {

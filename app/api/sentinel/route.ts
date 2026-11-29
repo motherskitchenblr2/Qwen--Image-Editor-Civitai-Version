@@ -22,11 +22,21 @@ interface ResolvedModelResult {
 }
 
 function getAiClient(options: ResolveClientOptions): ResolvedModelResult {
-  const { model, provider, taskType = "general", nsfw_enabled = false, customApiKey, customBaseUrl } = options;
+  const { model: rawModel, provider, taskType = "general", nsfw_enabled = false, customApiKey, customBaseUrl } = options;
+  const model = (rawModel || "").trim();
+
+  // Helper for non-OpenAI OpenAI-compatible endpoints:
+  // MUST use compatibility: "compatible" so stream_options ({ include_usage: true }) is NOT sent.
+  const createCompatOpenAI = (apiKey: string, baseURL?: string) =>
+    createOpenAI({
+      apiKey,
+      baseURL,
+      compatibility: "compatible",
+    });
 
   // 1. Custom User Key from Key Vault
   if (customApiKey) {
-    if (provider === "gemini" || provider === "google" || model === "gemini-2.0-flash") {
+    if (provider === "gemini" || provider === "google" || model.includes("gemini")) {
       const googleProvider = createGoogleGenerativeAI({ apiKey: customApiKey });
       return {
         model: googleProvider(model || "gemini-2.0-flash"),
@@ -34,10 +44,7 @@ function getAiClient(options: ResolveClientOptions): ResolvedModelResult {
         providerName: "Google AI Studio (Custom Vault Key)",
       };
     }
-    const openAiProvider = createOpenAI({
-      apiKey: customApiKey,
-      baseURL: customBaseUrl || "https://openrouter.ai/api/v1",
-    });
+    const openAiProvider = createCompatOpenAI(customApiKey, customBaseUrl || "https://openrouter.ai/api/v1");
     return {
       model: openAiProvider(model || "google/gemini-2.0-flash-001"),
       hasKey: true,
@@ -45,57 +52,174 @@ function getAiClient(options: ResolveClientOptions): ResolvedModelResult {
     };
   }
 
-  // 2. Direct provider match or SFW mode primary: Google AI Studio via native @ai-sdk/google
+  // 2. Explicit Provider or Explicit Model Matches (User Selection Takes Top Precedence)
+
+  // (a) Google Gemini explicit match
   if (
     provider === "gemini" ||
     provider === "google" ||
     model === "gemini-2.0-flash" ||
-    (!nsfw_enabled && taskType !== "coding" && taskType !== "reasoning" && (!model || model === "gemini-2.0-flash" || model.includes("gemma") || model.includes("gemini")))
+    model === "google/gemini-2.5-pro" ||
+    model.startsWith("gemini")
   ) {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_STUDIO_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-    if (apiKey) {
-      const googleProvider = createGoogleGenerativeAI({ apiKey });
+    const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_STUDIO_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    if (geminiKey) {
+      const target = model === "google/gemini-2.5-pro" || model.includes("2.5") ? "gemini-2.5-pro" : "gemini-2.0-flash";
+      const googleProvider = createGoogleGenerativeAI({ apiKey: geminiKey });
       return {
-        model: googleProvider("gemini-2.0-flash"),
+        model: googleProvider(target),
         hasKey: true,
-        providerName: "Gemini 2.0 Flash (Google AI Studio)",
+        providerName: `Gemini (${target}) [Google AI Studio]`,
       };
     }
-
-    // Fallback: OpenRouter
     if (process.env.OPENROUTER_API_KEY) {
-      const openrouter = createOpenAI({
-        apiKey: process.env.OPENROUTER_API_KEY,
-        baseURL: process.env.AI_BASE_URL || "https://openrouter.ai/api/v1",
-      });
+      const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
       return {
-        model: openrouter("google/gemini-2.0-flash-001"),
+        model: openrouter(model.includes("/") ? model : "google/gemini-2.0-flash-001"),
         hasKey: true,
-        providerName: "Gemini 2.0 Flash (OpenRouter Fallback)",
+        providerName: "Gemini (OpenRouter Fallback)",
       };
     }
-
-    // Fallback: Groq Free Tier
     if (process.env.GROQ_API_KEY) {
-      const groq = createOpenAI({
-        apiKey: process.env.GROQ_API_KEY,
-        baseURL: "https://api.groq.com/openai/v1",
-      });
+      const groq = createCompatOpenAI(process.env.GROQ_API_KEY, "https://api.groq.com/openai/v1");
       return {
         model: groq("llama-3.3-70b-versatile"),
         hasKey: true,
-        providerName: "Groq Llama 3.3 70B (Free Tier Fallback)",
+        providerName: "Groq Llama 3.3 70B (Fallback)",
       };
     }
-
     return {
       hasKey: false,
-      providerName: "Gemini 2.0 Flash (Google AI Studio)",
+      providerName: "Google Gemini",
       error: "GEMINI_API_KEY is not configured in Vercel/Environment.",
     };
   }
 
-  // 3. Coding Tasks: Google AI Studio -> NVIDIA NIM -> OpenRouter
+  // (b) Groq explicit match
+  if (
+    provider === "groq" ||
+    model === "llama-3.3-70b-versatile" ||
+    model.startsWith("groq/")
+  ) {
+    if (process.env.GROQ_API_KEY) {
+      const groq = createCompatOpenAI(process.env.GROQ_API_KEY, "https://api.groq.com/openai/v1");
+      return {
+        model: groq("llama-3.3-70b-versatile"),
+        hasKey: true,
+        providerName: "Groq LPU (llama-3.3-70b-versatile)",
+      };
+    }
+    if (process.env.OPENROUTER_API_KEY) {
+      const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
+      return {
+        model: openrouter("meta-llama/llama-3.3-70b-instruct"),
+        hasKey: true,
+        providerName: "Llama 3.3 70B (OpenRouter Fallback for Groq)",
+      };
+    }
+    return {
+      hasKey: false,
+      providerName: "Groq LPU",
+      error: "GROQ_API_KEY is not configured in Vercel/Environment.",
+    };
+  }
+
+  // (c) NVIDIA NIM explicit match (DeepSeek R1 / Nemotron)
+  if (
+    provider === "nvidia" ||
+    model.startsWith("nvidia/") ||
+    model.startsWith("deepseek") ||
+    model.includes("nemotron")
+  ) {
+    if (process.env.NVIDIA_API_KEY) {
+      const nvidia = createCompatOpenAI(process.env.NVIDIA_API_KEY, process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1");
+      const targetModel = model.includes("deepseek") ? "deepseek-ai/deepseek-r1" : "nvidia/llama-3.1-nemotron-70b-instruct";
+      return {
+        model: nvidia(targetModel),
+        hasKey: true,
+        providerName: `${targetModel} (NVIDIA NIM)`,
+      };
+    }
+    if (process.env.GROQ_API_KEY) {
+      const groq = createCompatOpenAI(process.env.GROQ_API_KEY, "https://api.groq.com/openai/v1");
+      return {
+        model: groq("llama-3.3-70b-versatile"),
+        hasKey: true,
+        providerName: "Groq Llama 3.3 70B (NVIDIA Fallback)",
+      };
+    }
+    if (process.env.OPENROUTER_API_KEY) {
+      const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
+      return {
+        model: openrouter(model.includes("/") ? model : "meta-llama/llama-3.3-70b-instruct"),
+        hasKey: true,
+        providerName: "OpenRouter (NVIDIA Fallback)",
+      };
+    }
+    return {
+      hasKey: false,
+      providerName: "NVIDIA NIM",
+      error: "NVIDIA_API_KEY is not configured in Vercel/Environment.",
+    };
+  }
+
+  // (d) Mistral explicit match (mistralai/mistral-nemo, open-mistral-nemo, etc.)
+  if (
+    provider === "mistral" ||
+    model.includes("mistral") ||
+    model === "open-mistral-nemo" ||
+    model === "mistralai/mistral-nemo"
+  ) {
+    // 1. Try Mistral platform API with compatibility: "compatible"
+    if (process.env.MISTRAL_API_KEY) {
+      const mistral = createCompatOpenAI(process.env.MISTRAL_API_KEY, "https://api.mistral.ai/v1");
+      const nativeModel = model.includes("nemo") ? "open-mistral-nemo" : (model === "mistral-small-latest" ? "mistral-small-latest" : "open-mistral-nemo");
+      return {
+        model: mistral(nativeModel),
+        hasKey: true,
+        providerName: "Mistral AI (Platform Native)",
+      };
+    }
+    // 2. Fallback to OpenRouter for Mistral NeMo
+    if (process.env.OPENROUTER_API_KEY) {
+      const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
+      return {
+        model: openrouter("mistralai/mistral-nemo"),
+        hasKey: true,
+        providerName: "Mistral NeMo (OpenRouter Fallback)",
+      };
+    }
+    // 3. Fallback to Groq Llama 3.3
+    if (process.env.GROQ_API_KEY) {
+      const groq = createCompatOpenAI(process.env.GROQ_API_KEY, "https://api.groq.com/openai/v1");
+      return {
+        model: groq("llama-3.3-70b-versatile"),
+        hasKey: true,
+        providerName: "Groq Llama 3.3 70B (Mistral Fallback)",
+      };
+    }
+    return {
+      hasKey: false,
+      providerName: "Mistral AI",
+      error: "MISTRAL_API_KEY or OPENROUTER_API_KEY is not configured in Vercel/Environment.",
+    };
+  }
+
+  // (e) OpenRouter slash-model explicit match (e.g. "anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini", "meta-llama/...")
+  if (model.includes("/") && !model.startsWith("nvidia/")) {
+    if (process.env.OPENROUTER_API_KEY) {
+      const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
+      return {
+        model: openrouter(model),
+        hasKey: true,
+        providerName: `OpenRouter (${model})`,
+      };
+    }
+  }
+
+  // 3. Task-specific or Mode-specific Defaults (When no specific model was requested)
+
+  // (a) Coding Task Default
   if (taskType === "coding") {
     const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_STUDIO_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     if (geminiKey) {
@@ -103,45 +227,31 @@ function getAiClient(options: ResolveClientOptions): ResolvedModelResult {
       return {
         model: googleProvider("gemini-2.0-flash"),
         hasKey: true,
-        providerName: "Gemini 2.0 Flash (Google AI Studio)",
+        providerName: "Gemini 2.0 Flash (Google AI Studio Coding)",
       };
     }
     if (process.env.NVIDIA_API_KEY) {
-      const nvidia = createOpenAI({
-        apiKey: process.env.NVIDIA_API_KEY,
-        baseURL: process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1",
-      });
+      const nvidia = createCompatOpenAI(process.env.NVIDIA_API_KEY, process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1");
       return {
         model: nvidia("nvidia/llama-3.1-nemotron-70b-instruct"),
         hasKey: true,
-        providerName: "Nemotron 3 Super (NVIDIA NIM)",
+        providerName: "Nemotron 3 Super (NVIDIA NIM Coding)",
       };
     }
     if (process.env.OPENROUTER_API_KEY) {
-      const openrouter = createOpenAI({
-        apiKey: process.env.OPENROUTER_API_KEY,
-        baseURL: process.env.AI_BASE_URL || "https://openrouter.ai/api/v1",
-      });
+      const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
       return {
         model: openrouter("google/gemini-2.0-flash-001"),
         hasKey: true,
         providerName: "Gemini 2.0 Flash (OpenRouter Coding)",
       };
     }
-    return {
-      hasKey: false,
-      providerName: "Coding Engine (Google AI Studio / NVIDIA NIM)",
-      error: "GEMINI_API_KEY is not configured in Vercel/Environment.",
-    };
   }
 
-  // 4. Reasoning Tasks: NVIDIA DeepSeek R1 -> Groq Llama 3.3 70B -> OpenRouter
+  // (b) Reasoning Task Default
   if (taskType === "reasoning") {
     if (process.env.NVIDIA_API_KEY) {
-      const nvidia = createOpenAI({
-        apiKey: process.env.NVIDIA_API_KEY,
-        baseURL: process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1",
-      });
+      const nvidia = createCompatOpenAI(process.env.NVIDIA_API_KEY, process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1");
       return {
         model: nvidia("deepseek-ai/deepseek-r1"),
         hasKey: true,
@@ -149,10 +259,7 @@ function getAiClient(options: ResolveClientOptions): ResolvedModelResult {
       };
     }
     if (process.env.GROQ_API_KEY) {
-      const groq = createOpenAI({
-        apiKey: process.env.GROQ_API_KEY,
-        baseURL: "https://api.groq.com/openai/v1",
-      });
+      const groq = createCompatOpenAI(process.env.GROQ_API_KEY, "https://api.groq.com/openai/v1");
       return {
         model: groq("llama-3.3-70b-versatile"),
         hasKey: true,
@@ -160,114 +267,67 @@ function getAiClient(options: ResolveClientOptions): ResolvedModelResult {
       };
     }
     if (process.env.OPENROUTER_API_KEY) {
-      const openrouter = createOpenAI({
-        apiKey: process.env.OPENROUTER_API_KEY,
-        baseURL: process.env.AI_BASE_URL || "https://openrouter.ai/api/v1",
-      });
+      const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
       return {
         model: openrouter("meta-llama/llama-3.3-70b-instruct"),
         hasKey: true,
         providerName: "Llama 3.3 70B (OpenRouter Fallback)",
       };
     }
-    return {
-      hasKey: false,
-      providerName: "Reasoning Engine (NVIDIA NIM / Groq / OpenRouter)",
-      error: "NVIDIA_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY is not configured in Vercel/Environment.",
-    };
   }
 
-  // 5. NSFW Mode: Mistral AI -> Dolphin LLM -> OpenRouter
+  // (c) NSFW Mode Default (Mistral Native -> OpenRouter Mistral / Llama -> Groq)
   if (nsfw_enabled) {
     if (process.env.MISTRAL_API_KEY) {
-      const mistral = createOpenAI({
-        apiKey: process.env.MISTRAL_API_KEY,
-        baseURL: "https://api.mistral.ai/v1",
-      });
+      const mistral = createCompatOpenAI(process.env.MISTRAL_API_KEY, "https://api.mistral.ai/v1");
       return {
         model: mistral("open-mistral-nemo"),
         hasKey: true,
         providerName: "Mistral AI (Platform Default)",
       };
     }
-    if (process.env.DOLPHIN_API_KEY) {
-      const dolphin = createOpenAI({
-        apiKey: process.env.DOLPHIN_API_KEY,
-        baseURL: process.env.DOLPHIN_BASE_URL || "https://api.dolphinllm.com/v1",
-      });
-      return {
-        model: dolphin("uncensored"),
-        hasKey: true,
-        providerName: "Dolphin LLM (Uncensored Fallback)",
-      };
-    }
     if (process.env.OPENROUTER_API_KEY) {
-      const openrouter = createOpenAI({
-        apiKey: process.env.OPENROUTER_API_KEY,
-        baseURL: process.env.AI_BASE_URL || "https://openrouter.ai/api/v1",
-      });
+      const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
       return {
         model: openrouter("mistralai/mistral-nemo"),
         hasKey: true,
         providerName: "Mistral NeMo (OpenRouter Fallback)",
       };
     }
+    if (process.env.GROQ_API_KEY) {
+      const groq = createCompatOpenAI(process.env.GROQ_API_KEY, "https://api.groq.com/openai/v1");
+      return {
+        model: groq("llama-3.3-70b-versatile"),
+        hasKey: true,
+        providerName: "Groq Llama 3.3 70B (NSFW Fallback)",
+      };
+    }
+  }
+
+  // (d) Universal SFW Default (Google AI Studio -> OpenRouter -> Groq)
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_STUDIO_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  if (geminiKey) {
+    const googleProvider = createGoogleGenerativeAI({ apiKey: geminiKey });
     return {
-      hasKey: false,
-      providerName: "Mistral AI (NSFW Default)",
-      error: "MISTRAL_API_KEY is not configured in Vercel/Environment.",
+      model: googleProvider("gemini-2.0-flash"),
+      hasKey: true,
+      providerName: "Gemini 2.0 Flash (Google AI Studio)",
     };
   }
-
-  // 6. Generic / Fallback Models (Groq native & OpenRouter)
-  if (
-    provider === "groq" ||
-    (model && (model === "llama-3.3-70b-versatile" || model.startsWith("groq/")))
-  ) {
-    if (process.env.GROQ_API_KEY) {
-      const groq = createOpenAI({
-        apiKey: process.env.GROQ_API_KEY,
-        baseURL: "https://api.groq.com/openai/v1",
-      });
-      return {
-        model: groq("llama-3.3-70b-versatile"),
-        hasKey: true,
-        providerName: "Groq LPU (llama-3.3-70b-versatile)",
-      };
-    }
-  }
-
-  // If model is Llama 3.3 70B and Groq key is available, use Groq native:
-  if (model && (model === "meta-llama/llama-3.3-70b-instruct" || model.includes("llama-3.3-70b"))) {
-    if (provider === "groq" || (!provider && process.env.GROQ_API_KEY)) {
-      const groq = createOpenAI({
-        apiKey: process.env.GROQ_API_KEY,
-        baseURL: "https://api.groq.com/openai/v1",
-      });
-      return {
-        model: groq("llama-3.3-70b-versatile"),
-        hasKey: true,
-        providerName: "Groq LPU (llama-3.3-70b-versatile)",
-      };
-    }
-  }
-
   if (process.env.OPENROUTER_API_KEY) {
-    const openrouter = createOpenAI({
-      apiKey: process.env.OPENROUTER_API_KEY,
-      baseURL: process.env.AI_BASE_URL || "https://openrouter.ai/api/v1",
-    });
-
-    let openRouterModel = model || "google/gemini-2.0-flash-001";
-    // Normalize legacy or groq-prefixed slug to valid OpenRouter identifier
-    if (openRouterModel === "groq/llama-3.3-70b" || openRouterModel === "llama-3.3-70b-versatile") {
-      openRouterModel = "meta-llama/llama-3.3-70b-instruct";
-    }
-
+    const openrouter = createCompatOpenAI(process.env.OPENROUTER_API_KEY, process.env.AI_BASE_URL || "https://openrouter.ai/api/v1");
     return {
-      model: openrouter(openRouterModel),
+      model: openrouter("google/gemini-2.0-flash-001"),
       hasKey: true,
-      providerName: "OpenRouter (Universal Gateway)",
+      providerName: "Gemini 2.0 Flash (OpenRouter Fallback)",
+    };
+  }
+  if (process.env.GROQ_API_KEY) {
+    const groq = createCompatOpenAI(process.env.GROQ_API_KEY, "https://api.groq.com/openai/v1");
+    return {
+      model: groq("llama-3.3-70b-versatile"),
+      hasKey: true,
+      providerName: "Groq Llama 3.3 70B (Free Tier Fallback)",
     };
   }
 

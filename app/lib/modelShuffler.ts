@@ -147,7 +147,8 @@ export interface ModelOption {
 export const AVAILABLE_MODELS: ModelOption[] = [
   { id: "gemini-2.0-flash", name: "Gemini 2.0 Flash", badge: "🛡️ SFW Default (Google AI Studio)", category: "sfw" },
   { id: "mistralai/mistral-nemo", name: "Mistral NeMo 12B", badge: "🔞 NSFW Default (Mistral AI)", category: "nsfw" },
-  { id: "dolphinllm/uncensored", name: "Dolphin LLM", badge: "🔞 NSFW Fallback (Uncensored)", category: "nsfw" },
+  { id: "open-mistral-nemo", name: "Mistral NeMo (Platform Native)", badge: "🔞 Platform Native (Mistral AI)", category: "nsfw" },
+  { id: "mistral-small-latest", name: "Mistral Small (Latest)", badge: "🔞 Fast NSFW (Mistral AI)", category: "nsfw" },
   { id: "google/gemma-2-27b-it", name: "Gemma 2 27B IT", badge: "🛡️ SFW Fallback (OpenRouter)", category: "sfw" },
   { id: "google/gemini-2.5-pro", name: "Gemini 3.8 / 2.5 Pro", badge: "💻 Coding Specialist (Google)", category: "coding" },
   { id: "nvidia/nemotron-3-super", name: "Nemotron 3 Super", badge: "💻 Coding Fallback (NVIDIA NIM)", category: "coding" },
